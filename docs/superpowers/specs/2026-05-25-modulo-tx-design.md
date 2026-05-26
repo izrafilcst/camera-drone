@@ -201,7 +201,7 @@ typedef struct __attribute__((packed)) {
     uint8_t  frag_idx;        // 0..frag_total-1
     uint8_t  frag_total;      // tipicamente 30-50, máx 64
     uint16_t jpeg_size;       // tamanho total do JPEG
-    uint16_t payload_len;     // bytes neste fragmento (≤242 normal, ≤238 no frag 0)
+    uint16_t payload_len;     // bytes neste fragmento (≤240 normal, ≤236 no frag 0)
     // se frag_idx == 0: uint32_t tx_emission_ms  (timestamp do TX)
     uint8_t  data[];          // payload JPEG
 } video_frag_t;
