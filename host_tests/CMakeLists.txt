@@ -23,3 +23,25 @@ target_include_directories(test_app_state PRIVATE
 )
 target_link_libraries(test_app_state PRIVATE unity)
 add_test(NAME app_state COMMAND test_app_state)
+
+# metrics
+add_executable(test_metrics
+    test_metrics.c
+    ${CMAKE_SOURCE_DIR}/../components/metrics/src/metrics.c
+)
+target_include_directories(test_metrics PRIVATE
+    ${CMAKE_SOURCE_DIR}/../components/metrics/include
+)
+target_link_libraries(test_metrics PRIVATE unity)
+add_test(NAME metrics COMMAND test_metrics)
+
+# frag_codec
+add_executable(test_frag_codec
+    test_frag_codec.c
+    ${CMAKE_SOURCE_DIR}/../components/frag_codec/src/frag_codec.c
+)
+target_include_directories(test_frag_codec PRIVATE
+    ${CMAKE_SOURCE_DIR}/../components/frag_codec/include
+)
+target_link_libraries(test_frag_codec PRIVATE unity)
+add_test(NAME frag_codec COMMAND test_frag_codec)
