@@ -8,6 +8,12 @@ dependencies.lock
 *.elf
 *.map
 
+# PlatformIO
+.pio/
+.pioenvs/
+.piolibdeps/
+.vscode/extensions.json
+
 # Host tests
 host_tests/build/
 

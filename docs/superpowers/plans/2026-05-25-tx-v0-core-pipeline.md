@@ -65,7 +65,7 @@ camera-drone/
 1. **TDD é estrito para componentes puros** (`app_state`, `metrics`, `frag_codec`): teste falhando primeiro, implementa o mínimo, teste passa, commit. Use `host_tests/` para rodar em PC sem ESP32.
 2. **Hardware-bound** (`camera_pipeline`, `link_transport`): teste de smoke é "compila, flasha, vê o log esperado". Sem CI on-target — engineer roda na bancada.
 3. **Cadência de commits:** um commit por tarefa concluída, mensagem no formato `feat(<componente>): ...` ou `chore: ...` para scaffolding.
-4. **Ferramentas:** `idf.py` (build/flash/monitor), `cmake`+`ctest` (host tests).
+4. **Toolchain:** **PlatformIO é o caminho primário** (`platformio.ini` na raiz, env `esp32s3-tx`). Comandos: `pio run` (build), `pio run -t upload` (flash), `pio device monitor` (serial). Auto-instala ESP-IDF v5 + toolchain Xtensa no primeiro `pio run`. Alternativa: `idf.py` direto se já tiver IDF instalado — funciona igual porque PIO usa `framework = espidf` e respeita `main/` + `components/` + `partitions.csv` + `sdkconfig.defaults`. Host tests independem de ambos: `cmake`+`ctest` puros.
 5. **Wi-Fi/ESP-NOW config:** canal 6, sem encriptação no V0 (PMK/LMK vem no Plano 2). Peer MAC do RX hardcoded em `main/app_main.c`.
 
 ---
@@ -166,8 +166,15 @@ void app_main(void)
 
 - [ ] **Step 6: Verificar build**
 
+Caminho preferido (PlatformIO — auto-instala toolchain):
+Run: `pio run -e esp32s3-tx`
+Expected: `SUCCESS` no final, binário em `.pio/build/esp32s3-tx/firmware.bin`.
+
+Alternativa (ESP-IDF nativo, se instalado):
 Run: `idf.py set-target esp32s3 && idf.py build`
-Expected: `Project build complete.` sem erros. Binário em `build/camera_drone_tx.bin`.
+Expected: `Project build complete.`, binário em `build/camera_drone_tx.bin`.
+
+Se nenhum dos dois estiver disponível no host de desenvolvimento agora, marque este step como SKIPPED — algum dev com PIO ou IDF poderá verificar o build depois.
 
 - [ ] **Step 7: Commit**
 
