@@ -1,6 +1,7 @@
 # Name,   Type, SubType, Offset,  Size, Flags
+# Flash total: 16 MB = 0x1000000. Layout: nvs + phy + factory + 2 OTA slots.
 nvs,      data, nvs,     0x9000,  0x6000,
 phy_init, data, phy,     0xf000,  0x1000,
-factory,  app,  factory, 0x10000, 0x600000,
-ota_0,    app,  ota_0,   ,        0x600000,
-ota_1,    app,  ota_1,   ,        0x600000,
+factory,  app,  factory, 0x10000, 0x300000,
+ota_0,    app,  ota_0,   ,        0x300000,
+ota_1,    app,  ota_1,   ,        0x300000,

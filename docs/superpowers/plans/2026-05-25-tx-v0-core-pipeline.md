@@ -125,12 +125,15 @@ CONFIG_COMPILER_OPTIMIZATION_PERF=y
 
 ```
 # Name,   Type, SubType, Offset,  Size, Flags
+# Flash total: 16 MB = 0x1000000. Layout: nvs + phy + factory + 2 OTA slots.
 nvs,      data, nvs,     0x9000,  0x6000,
 phy_init, data, phy,     0xf000,  0x1000,
-factory,  app,  factory, 0x10000, 0x600000,
-ota_0,    app,  ota_0,   ,        0x600000,
-ota_1,    app,  ota_1,   ,        0x600000,
+factory,  app,  factory, 0x10000, 0x300000,
+ota_0,    app,  ota_0,   ,        0x300000,
+ota_1,    app,  ota_1,   ,        0x300000,
 ```
+
+> Sizing: 3 MB por slot é folgado para um app ESP-IDF típico (Wi-Fi+ESP-NOW+esp32-camera fica em ~1.2 MB). Soma total: ~9 MB, deixando ~7 MB livres para spiffs/littlefs futuros sem rebuild da tabela. **Versão anterior do plano tinha 6 MB por slot, o que excedia o flash de 16 MB — corrigido.**
 
 - [ ] **Step 4: Criar `main/CMakeLists.txt`**
 
