@@ -15,8 +15,11 @@ static uint8_t s_seq = 0;
 static volatile bool s_initialized = false;
 
 // V0: sem on_send_cb. Contamos fragmentos no momento do enqueue em
-// link_transport_send_video_frame (Task 10). O delivery real só vai
-// ser observável quando o RX existir (Plano 2 / Plano 3).
+// link_transport_send_video_frame. O delivery real só vai ser observável
+// quando o RX existir (Plano 2 / Plano 3). Registrar on_send_cb adicionaria
+// complexidade de sincronização (semáforo por frag) sem benefício no V0,
+// pois não há receptor para confirmar, e o contador METRIC_FRAGMENTS_SENT
+// já serve como proxy de throughput para validação de fps no smoke test.
 
 esp_err_t link_transport_init(const uint8_t peer_mac[6], uint8_t channel) {
     if (s_initialized) return ESP_OK;
@@ -59,7 +62,41 @@ esp_err_t link_transport_init(const uint8_t peer_mac[6], uint8_t channel) {
 esp_err_t link_transport_send_video_frame(
     uint16_t frame_id, const uint8_t *jpeg, size_t jpeg_len, uint32_t tx_ts_ms
 ) {
-    // Implementado na Task 10.
-    (void)frame_id; (void)jpeg; (void)jpeg_len; (void)tx_ts_ms;
-    return ESP_FAIL;
+    if (!s_initialized) return ESP_ERR_INVALID_STATE;
+    if (!jpeg || jpeg_len == 0) {
+        metrics_inc(METRIC_FRAMES_TX_FAIL);
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    uint8_t frag_total = frag_codec_count(jpeg_len);
+    if (frag_total == 0 || frag_total > 64) {
+        ESP_LOGW(TAG, "jpeg_len=%u → frag_total=%u rejeitado", (unsigned)jpeg_len, frag_total);
+        metrics_inc(METRIC_FRAMES_TX_FAIL);
+        return ESP_ERR_INVALID_SIZE;
+    }
+
+    uint8_t buf[ESPNOW_PAYLOAD_MAX];
+    for (uint8_t i = 0; i < frag_total; i++) {
+        size_t n = frag_codec_build(
+            buf, sizeof(buf),
+            frame_id, i, frag_total,
+            (uint16_t)jpeg_len,
+            (i == 0) ? tx_ts_ms : 0,
+            jpeg,
+            s_seq++
+        );
+        if (n == 0) {
+            metrics_inc(METRIC_FRAMES_TX_FAIL);
+            return ESP_FAIL;
+        }
+        esp_err_t err = esp_now_send(s_peer_mac, buf, n);
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "esp_now_send frag %u/%u falhou: 0x%x", i, frag_total, err);
+            metrics_inc(METRIC_FRAMES_TX_FAIL);
+            return err;
+        }
+        metrics_inc(METRIC_FRAGMENTS_SENT);
+    }
+    metrics_inc(METRIC_FRAMES_TX_OK);
+    return ESP_OK;
 }
