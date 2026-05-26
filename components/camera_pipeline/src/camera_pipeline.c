@@ -1,4 +1,5 @@
 #include "camera_pipeline.h"
+#include "metrics.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -74,11 +75,41 @@ void camera_pipeline_set_quality(uint8_t q) {
     if (s) s->set_quality(s, q);
 }
 
+static void capture_task(void *arg) {
+    while (s_running) {
+        camera_fb_t *fb = esp_camera_fb_get();
+        if (!fb) {
+            ESP_LOGW(TAG, "esp_camera_fb_get retornou NULL");
+            vTaskDelay(pdMS_TO_TICKS(10));
+            continue;
+        }
+        metrics_inc(METRIC_CAPTURES_TOTAL);
+
+        // Publica novo no slot atômico; se já havia um lá (TX não consumiu),
+        // recolhe e devolve ao driver — drop silencioso.
+        uintptr_t old = atomic_exchange(&s_latest_fb, (uintptr_t)fb);
+        if (old) {
+            esp_camera_fb_return((camera_fb_t *)old);
+            metrics_inc(METRIC_CAPTURES_DROPPED);
+        }
+    }
+    // Sair limpo: devolve o que ficou no slot.
+    uintptr_t leftover = atomic_exchange(&s_latest_fb, 0);
+    if (leftover) esp_camera_fb_return((camera_fb_t *)leftover);
+    vTaskDelete(NULL);
+}
+
 esp_err_t camera_pipeline_start(void) {
-    // Implementado na Task 8.
-    return ESP_FAIL;
+    if (s_running) return ESP_OK;
+    s_running = true;
+    BaseType_t ok = xTaskCreatePinnedToCore(
+        capture_task, "cam_cap", 4096, NULL,
+        configMAX_PRIORITIES - 3, &s_capture_task, 0   // Core 0
+    );
+    return (ok == pdPASS) ? ESP_OK : ESP_FAIL;
 }
 
 void camera_pipeline_stop(void) {
-    // Implementado na Task 8.
+    s_running = false;
+    s_capture_task = NULL;   // task se autodeleta
 }
