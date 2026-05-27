@@ -23,3 +23,7 @@ host_tests/build/
 .DS_Store
 *.swp
 *~
+
+# Agent runtime artifacts
+*.db
+ruvector.db
