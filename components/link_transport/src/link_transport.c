@@ -4,14 +4,14 @@
 #include "esp_log.h"
 #include "esp_wifi.h"
 #include "esp_now.h"
-#include "nvs_flash.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include <stdatomic.h>
 #include <string.h>
 
 static const char *TAG = "link";
 static uint8_t s_peer_mac[6];
-static uint8_t s_seq = 0;
+static _Atomic uint8_t s_seq = 0;
 static volatile bool s_initialized = false;
 
 // V0: sem on_send_cb. Contamos fragmentos no momento do enqueue em
@@ -24,15 +24,9 @@ static volatile bool s_initialized = false;
 esp_err_t link_transport_init(const uint8_t peer_mac[6], uint8_t channel) {
     if (s_initialized) return ESP_OK;
 
-    // NVS é requisito para Wi-Fi
-    esp_err_t err = nvs_flash_init();
-    if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
-        ESP_ERROR_CHECK(nvs_flash_erase());
-        err = nvs_flash_init();
-    }
-    ESP_ERROR_CHECK(err);
-
     // Wi-Fi STA sem associar
+    // Nota: nvs_flash_init e esp_event_loop_create_default devem ser
+    // chamados pelo app_main antes deste ponto.
     wifi_init_config_t wc = WIFI_INIT_CONFIG_DEFAULT();
     ESP_ERROR_CHECK(esp_wifi_init(&wc));
     ESP_ERROR_CHECK(esp_wifi_set_storage(WIFI_STORAGE_RAM));
@@ -83,7 +77,7 @@ esp_err_t link_transport_send_video_frame(
             (uint16_t)jpeg_len,
             (i == 0) ? tx_ts_ms : 0,
             jpeg,
-            s_seq++
+            (uint8_t)atomic_fetch_add(&s_seq, 1)
         );
         if (n == 0) {
             metrics_inc(METRIC_FRAMES_TX_FAIL);
