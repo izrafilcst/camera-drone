@@ -61,6 +61,16 @@ static void metrics_loop(void *arg) {
 void app_main(void) {
     ESP_LOGI(TAG, "TX V0 boot");
 
+    bool peer_is_broadcast = true;
+    for (int i = 0; i < 6; i++) {
+        if (PEER_MAC[i] != 0xFF) { peer_is_broadcast = false; break; }
+    }
+    if (peer_is_broadcast) {
+        ESP_LOGW(TAG, "PEER_MAC=FF:FF:FF:FF:FF:FF (broadcast) — vídeo vai vazar para "
+                       "todos no canal %u. Ajuste em app_main.c antes de uso real.",
+                       WIFI_CHANNEL);
+    }
+
     app_state_init();
     metrics_init();
     app_state_set_link(LINK_INIT);

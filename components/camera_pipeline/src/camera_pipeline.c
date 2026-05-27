@@ -28,7 +28,7 @@ static const char *TAG = "camera";
 
 static _Atomic uintptr_t s_latest_fb = 0;
 static TaskHandle_t s_capture_task = NULL;
-static bool s_running = false;
+static _Atomic bool s_running = false;
 
 esp_err_t camera_pipeline_init(void) {
     camera_config_t cfg = {
@@ -76,7 +76,7 @@ void camera_pipeline_set_quality(uint8_t q) {
 }
 
 static void capture_task(void *arg) {
-    while (s_running) {
+    while (atomic_load(&s_running)) {
         camera_fb_t *fb = esp_camera_fb_get();
         if (!fb) {
             ESP_LOGW(TAG, "esp_camera_fb_get retornou NULL");
@@ -100,8 +100,8 @@ static void capture_task(void *arg) {
 }
 
 esp_err_t camera_pipeline_start(void) {
-    if (s_running) return ESP_OK;
-    s_running = true;
+    if (atomic_load(&s_running)) return ESP_OK;
+    atomic_store(&s_running, true);
     BaseType_t ok = xTaskCreatePinnedToCore(
         capture_task, "cam_cap", 4096, NULL,
         configMAX_PRIORITIES - 3, &s_capture_task, 0   // Core 0
@@ -110,6 +110,6 @@ esp_err_t camera_pipeline_start(void) {
 }
 
 void camera_pipeline_stop(void) {
-    s_running = false;
+    atomic_store(&s_running, false);
     s_capture_task = NULL;   // task se autodeleta
 }
