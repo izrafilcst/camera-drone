@@ -33,6 +33,8 @@ CONFIG_ESP_WIFI_DYNAMIC_TX_BUFFER_NUM=32
 
 # Performance
 CONFIG_COMPILER_OPTIMIZATION_PERF=y
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ=240
 
 # BLE NimBLE — ativo apenas durante o pareamento inicial.
 # pairing_ble_stop() chama nimble_port_deinit() para liberar memória antes do Wi-Fi.
