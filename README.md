@@ -1,289 +1,226 @@
 # camera-drone — Módulo TX
 
-Firmware ESP-IDF para o módulo **transmissor** de um robô com câmera.  
-Captura vídeo JPEG via OV2640 e envia os frames fragmentados por **ESP-NOW** a 24 fps para um módulo receptor com display TFT 320×240.
+Firmware ESP-IDF para o módulo **transmissor** de um robô com câmera.
+Captura vídeo JPEG via OV2640 e envia os frames fragmentados por **ESP-NOW** a 24 fps para um módulo receptor com display TFT 320×240. O pareamento inicial é feito via **BLE com PIN** e o MAC do receptor fica persistido em NVS.
+
+> Guia detalhado de cada componente: [`docs/COMPONENTS.md`](docs/COMPONENTS.md)
 
 ---
 
-## Hardware necessário
+## Hardware
 
 | Item | Especificação |
 |---|---|
 | MCU | ESP32-S3-N16R8 (16 MB Flash, 8 MB PSRAM Octal) |
-| Câmera | OV2640 — pinout Freenove ESP32-S3-CAM / AI-Thinker S3 |
+| Câmera | OV2640 — pinout **Freenove ESP32-S3-WROOM CAM** |
 | Alimentação | USB-C (desenvolvimento) ou Li-Po + boost |
+| Porta serial | USB-OTG nativo do S3 → aparece como `/dev/ttyACM0` |
 
-> **Nota de hardware:** O ESP32-S3-N16R8 usa PSRAM Octal, que compartilha os pinos D2/D3 com o modo QIO do flash. Por isso o flash obrigatoriamente roda em **DIO** — não é escolha de performance, é restrição física. Esse projeto já está configurado corretamente (`sdkconfig.defaults` + `platformio.ini`).
+> **Nota:** O ESP32-S3-N16R8 usa PSRAM Octal, que compartilha os pinos D2/D3 com o modo QIO do flash. Por isso o flash obrigatoriamente roda em **DIO** — não é escolha de performance, é restrição física. Já configurado em `sdkconfig.defaults` + `platformio.ini`.
 
 ---
 
 ## Pré-requisitos
 
-### Toolchain
-
-O projeto usa **PlatformIO** como frontend. O ESP-IDF v5.x é baixado automaticamente na primeira build.
-
 ```bash
-# PlatformIO CLI (se ainda não tiver):
-pip install platformio
-
-# Verificar instalação:
-pio --version   # >= 6.x
+pip install platformio        # CLI; o ESP-IDF v5.x baixa sozinho na 1ª build
+cmake --version               # ≥ 3.16 (apenas para testes host)
 ```
 
-Alternativa: instalar a extensão **PlatformIO IDE** no VS Code (funciona sem CLI).
-
-### Testes de lógica pura (host)
-
-Os testes unitários rodam no próprio host (sem placa) via CMake:
-
+Linux — adicione seu usuário ao grupo `dialout`:
 ```bash
-cmake --version   # >= 3.16
+sudo usermod -aG dialout $USER     # logout/login para aplicar
 ```
 
 ---
 
-## Estrutura do projeto
+## Estrutura
 
 ```
 camera-drone/
-├── main/
-│   └── app_main.c          # Ponto de entrada: boot, event loop, tasks TX e métricas
+├── main/app_main.c              # Boot, fluxo de pareamento, tasks TX e métricas
 ├── components/
-│   ├── app_state/          # Estado global thread-safe (link_state, adapt_level)
-│   ├── camera_pipeline/    # Captura OV2640: triple buffer + GRAB_LATEST
-│   ├── frag_codec/         # Fragmentação de frames JPEG em pacotes ESP-NOW (≤250 B)
-│   ├── link_transport/     # Wi-Fi STA + ESP-NOW: init, peer, envio fragmentado
-│   └── metrics/            # Contadores atômicos (fps, drops, tx_ok/fail)
-├── host_tests/             # Testes Unity independentes de hardware (cmake)
-│   ├── test_app_state.c
-│   ├── test_metrics.c
-│   └── test_frag_codec.c
+│   ├── app_state/               # Estado global atômico
+│   ├── metrics/                 # Contadores fps/drops/tx_ok
+│   ├── frag_codec/              # Fragmenta JPEG em pacotes ESP-NOW ≤250 B
+│   ├── camera_pipeline/         # OV2640 triple buffer + GRAB_LATEST
+│   ├── link_transport/          # Wi-Fi STA + ESP-NOW
+│   ├── pair_store/              # Persiste MAC do RX em NVS
+│   └── pairing_ble/             # NimBLE GATT server com PIN
+├── host_tests/                  # Testes Unity sem placa (cmake/ctest)
 ├── docs/
-│   └── superpowers/
-│       ├── specs/          # Spec técnica completa (wire protocol, APIs)
-│       └── plans/          # Plano de implementação V0
-├── platformio.ini          # Configuração PIO (N16R8: DIO flash, OPI PSRAM)
-├── sdkconfig.defaults      # Overrides ESP-IDF (flash 16 MB, PSRAM Octal 80 MHz)
-└── partitions.csv          # 3 MB factory + 2× 3 MB OTA + NVS
+│   ├── COMPONENTS.md            # Guia de cada componente e sua API
+│   └── superpowers/{specs,plans}/   # Spec técnica + plano V0
+├── platformio.ini               # N16R8: DIO flash + OPI PSRAM + /dev/ttyACM0
+├── sdkconfig.defaults           # Flash 16 MB, PSRAM 80 MHz, CPU 240 MHz, NimBLE
+└── partitions.csv               # 3 MB factory + 2× 3 MB OTA + NVS
 ```
 
 ---
 
-## Configuração antes do primeiro flash
+## Configuração
 
-### 1. Definir o MAC do receptor
+### Antes do primeiro flash (opcional)
 
-Edite `main/app_main.c`, linha 19:
+| Item | Onde | Default |
+|---|---|---|
+| PIN de pareamento | `main/app_main.c` — `PAIRING_PIN` | `1234` |
+| Canal Wi-Fi (ESP-NOW) | `main/app_main.c` — `WIFI_CHANNEL` | `6` |
+| Timeout BLE | `main/app_main.c` — `pairing_ble_wait` | `120000` ms (2 min) |
+| Pinout câmera | `components/camera_pipeline/src/camera_pipeline.c` | Freenove S3-CAM |
+| Porta serial | `platformio.ini` — `upload_port` / `monitor_port` | `/dev/ttyACM0` |
 
-```c
-// Antes (broadcast — vaza para todos no canal):
-static const uint8_t PEER_MAC[6] = { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
+> ⚠️ TX e RX **devem usar o mesmo canal Wi-Fi** para se enxergarem via ESP-NOW.
 
-// Depois (MAC real do módulo RX):
-static const uint8_t PEER_MAC[6] = { 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF };
-```
+---
 
-Para descobrir o MAC do RX, carregue um firmware de diagnóstico nele e leia o log de boot (`esp_read_mac()`).
-
-### 2. Canal Wi-Fi (opcional)
-
-O canal padrão é **6**. Para mudar, edite a constante `WIFI_CHANNEL` no mesmo arquivo. Certifique-se de que TX e RX usam o mesmo canal.
-
-### 3. Pinout da câmera
-
-O pinout configurado em `components/camera_pipeline/src/camera_pipeline.c` é o da **Freenove ESP32-S3-CAM** (variante AI-Thinker S3 WROOM):
-
-| Sinal | GPIO |
-|---|---|
-| XCLK | 15 |
-| SIOD (SDA) | 4 |
-| SIOC (SCL) | 5 |
-| D7–D0 | 16, 17, 18, 12, 10, 8, 9, 11 |
-| VSYNC | 6 |
-| HREF | 7 |
-| PCLK | 13 |
-
-Se sua placa tiver pinout diferente, ajuste as constantes `PIN_*` no topo do arquivo.
-
-### 4. Porta serial (para flash e monitor)
-
-Descomente e ajuste as linhas no `platformio.ini`:
-
-```ini
-upload_port = /dev/ttyUSB0
-monitor_port = /dev/ttyUSB0
-```
-
-No Linux, certifique-se de que seu usuário está no grupo `dialout`:
+## Build / Flash / Monitor
 
 ```bash
-sudo usermod -aG dialout $USER
-# (faça logout e login para aplicar)
+pio run                      # compilar
+pio run -t upload            # gravar
+pio device monitor           # monitor interativo (precisa TTY)
+
+# Alternativa de monitor (sem PTY):
+python3 -m serial.tools.miniterm /dev/ttyACM0 115200
 ```
 
----
-
-## Build
-
+Para **apagar tudo** (incluindo NVS — força re-pareamento):
 ```bash
-# Compilar (sem placa):
-pio run
-
-# Saída esperada:
-# RAM:   14.3% (46,804 / 327,680 B)
-# Flash: 23.4% (737,023 / 3,145,728 B)
+pio run -t erase
 ```
 
-A primeira execução baixa o ESP-IDF e o toolchain (~500 MB). Pode levar alguns minutos.
-
----
-
-## Flash
-
-```bash
-# Apagar + gravar + verificar:
-pio run -t erase && pio run -t upload
-
-# Ou apenas gravar (sem apagar):
-pio run -t upload
+### Tamanho esperado
+```
+RAM:   14.9% (48,936 / 327,680 B)
+Flash: 29.5% (929,499 / 3,145,728 B)
 ```
 
 ---
 
-## Monitor serial
-
-```bash
-pio device monitor
-```
-
-Log esperado no boot bem-sucedido:
+## Fluxo de boot
 
 ```
-I (xxx) esp_psram: Found 8MB PSRAM device
-I (xxx) esp_psram: Octal PSRAM enabled
-I (xxx) main: TX V0 boot
-W (xxx) main: PEER_MAC=FF:FF:FF:FF:FF:FF (broadcast) — ajuste em app_main.c
-I (xxx) camera: OV2640 inicializada (QVGA JPEG, triple buffer)
-I (xxx) main: RUNNING
+TX V0 boot
+  │
+  ├── app_state_init + metrics_init + nvs_flash_init
+  │
+  ├── pair_store_load() ──► MAC do RX em NVS?
+  │       │
+  │   ┌───┴───┐
+  │   ▼       ▼
+  │  SIM     NÃO
+  │   │       │
+  │   │       ├── LINK_PAIRING
+  │   │       ├── pairing_ble_start(PIN)  → anuncia "CAM-TX"
+  │   │       │
+  │   │       │   RX conecta via BLE, escreve PIN (uint32 LE),
+  │   │       │   depois escreve seu MAC (6 B), lê TX MAC
+  │   │       │
+  │   │       ├── pairing_ble_wait()      → MAC recebido
+  │   │       ├── pair_store_save(mac)
+  │   │       └── pairing_ble_stop()      → libera ~190 KB para Wi-Fi
+  │   │
+  │   └───┬───┘
+  │       ▼
+  ├── esp_event_loop_create_default
+  ├── link_transport_init(peer_mac, channel)   ← Wi-Fi STA sem associar + ESP-NOW
+  ├── camera_pipeline_init + start             ← OV2640 + capture_task no Core 0
+  │
+  ├── LINK_RUNNING
+  ├── xTaskCreatePinnedToCore(tx_loop, Core 1)
+  └── xTaskCreatePinnedToCore(metrics_loop, Core 1)
 ```
 
-A cada 10 segundos o log imprime um snapshot de métricas:
+### Log esperado num boot bem-sucedido
 
 ```
-I (xxx) main: fps=23.8 captures=14400 drop=58 tx_ok=14342 tx_fail=0 frags=602364
+I (...) esp_psram: Found 8MB PSRAM device         ← Octal OK
+I (...) esp_psram: Speed: 80MHz
+I (...) spi_flash: flash io: dio                   ← DIO obrigatório
+I (...) cpu_start: cpu freq: 240000000 Hz          ← 240 MHz
+I (...) main: TX V0 boot
+I (...) main: Sem pareamento gravado. Iniciando BLE (PIN: 1234) ...
+I (...) BLE_INIT: Bluetooth MAC: 98:a3:16:f5:2c:96
+I (...) pairing_ble: Anunciando como 'CAM-TX' — PIN: 1234 — TX MAC: 98:a3:16:f5:2c:94
 ```
 
-### Verificação de PSRAM
+Após pareamento concluído (no boot seguinte, MAC já em NVS):
 
-Se o log de boot **não** mostrar `Found 8MB PSRAM device`, a câmera vai falhar ao alocar framebuffers (panic). Causas comuns:
-
-- sdkconfig gerado com modo errado (apague `sdkconfig.esp32s3-tx` e recompile)
-- Placa não é N16R8 (N8R8 tem 2 MB PSRAM Quad, não Octal — pinout diferente)
+```
+I (...) pair_store: MAC: aa:bb:cc:dd:ee:ff
+I (...) camera: OV2640 inicializada (QVGA JPEG, triple buffer)
+I (...) main: RUNNING — RX aa:bb:cc:dd:ee:ff canal 6
+I (...) main: fps=23.8 captures=14400 drop=58 tx_ok=14342 tx_fail=0 frags=602364
+```
 
 ---
 
-## Testes unitários (host)
+## Pareamento — como executar
 
-Os testes de lógica pura (`app_state`, `metrics`, `frag_codec`) rodam sem placa:
+### Cenário 1: já tenho o módulo RX com firmware
+Plug RX → ele faz scan → conecta no `CAM-TX` → escreve PIN → escreve MAC. TX salva e prossegue automaticamente.
+
+### Cenário 2: ainda não tenho o RX (validar fluxo TX isoladamente)
+Use **nRF Connect** no celular:
+1. Scan → conecte em `CAM-TX`
+2. Serviço `0x1234` → characteristic `0x1235`: write `D2 04 00 00` (PIN 1234 LE)
+3. Characteristic `0x1236`: write 6 bytes de MAC (qualquer coisa para teste, ex: `AA BB CC DD EE FF`)
+4. TX salva, BLE desliga, pipeline de câmera começa
+
+Para forçar re-pareamento: `pio run -t erase` (apaga NVS junto).
+
+---
+
+## Testes host
 
 ```bash
 cd host_tests
-cmake -B build
-cmake --build build
+cmake -B build && cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
-Saída esperada:
-
-```
-Test project .../host_tests/build
-    Start 1: app_state
-1/3 Test #1: app_state ......................   Passed
-    Start 2: metrics
-2/3 Test #2: metrics ........................   Passed
-    Start 3: frag_codec
-3/3 Test #3: frag_codec .....................   Passed
-
-100% tests passed, 0 tests failed
-```
+Cobre `app_state`, `metrics`, `frag_codec` (componentes sem dependência de hardware).
 
 ---
 
-## Arquitetura de runtime
+## Wire protocol resumido
 
+Cada pacote ESP-NOW (≤ 250 B):
 ```
-Core 0                          Core 1
-───────────────────────         ────────────────────────────────────
-capture_task                    tx_loop
-  esp_camera_fb_get()             camera_pipeline_take_latest()   ← atomic_exchange
-  atomic_exchange(slot, fb)       frag_codec_count()
-  se slot ocupado → drop +        loop frag:
-    metrics_inc(DROPPED)            frag_codec_build()
-                                    esp_now_send() — fire-and-forget
-                                  camera_pipeline_return(fb)
-                                  metrics_inc(FRAMES_TX_OK)
-
-                                metrics_loop (a cada 10 s)
-                                  metrics_render() → ESP_LOGI
-                                  metrics_reset()
+[type=0x10][seq][frame_id:2][frag_idx][frag_total][jpeg_size:2][payload_len]
+[tx_emission_ms:4]   ← apenas no frag 0
+[jpeg_data: ≤236 B no frag 0, ≤240 B nos demais]
 ```
 
-**Decisões de design V0:**
-
-| Ponto | Decisão |
-|---|---|
-| Transporte | ESP-NOW puro (sem Wi-Fi associado) — canal 6 fixo |
-| Câmera | JPEG hardware OV2640, QVGA (320×240), qualidade 16, triple buffer |
-| Modo de captura | `GRAB_LATEST` — descarta frames se TX não consumir a tempo |
-| Fragmentação | 236 B de dados no frag 0, 240 B nos demais; máx. 64 frags/frame |
-| Sincronização cross-core | `_Atomic uintptr_t` no slot de frame; sem mutex no hot path |
-| Compressão | JPEG hardware do OV2640 (~10 KB/frame @ qualidade 16) |
-| Pareamento | MAC hardcoded (Plano 2 introduzirá BLE + NVS) |
-| Adaptação | Nível fixo L1 (Plano 2 introduzirá controle por telemetria RX) |
+Detalhes completos em [`docs/COMPONENTS.md`](docs/COMPONENTS.md#frag_codec--fragmentação-de-jpeg-em-pacotes-esp-now).
 
 ---
 
-## Wire protocol (ESP-NOW)
+## Limitações V0
 
-Cada pacote ESP-NOW (≤ 250 B) tem o formato:
-
-```
-[type:1][seq:1][frame_id:2][frag_idx:1][frag_total:1][jpeg_size:2][payload_len:1]
-[tx_emission_ms:4]  ← apenas no frag 0
-[jpeg_data: ≤236 no frag 0, ≤240 nos demais]
-```
-
-- `type = 0x10` (MSG_VIDEO_FRAG)
-- `seq` incrementa atomicamente por pacote enviado (uint8, wrap ok)
-- `jpeg_size` é o tamanho total do frame; permite ao RX saber quando o frame está completo
-
----
-
-## Limitações conhecidas (V0)
-
-- **PEER_MAC broadcast**: sem MAC real do RX configurado, o vídeo é enviado para todos os dispositivos ESP-NOW no canal. Não use em produção.
-- **Sem criptografia ESP-NOW**: PMK/LMK não configurados. Previsto no Plano 2.
-- **Sem telemetria RX→TX**: o TX não recebe feedback do receptor. Qualidade e fps são fixos.
-- **Sem pareamento automático**: MAC hardcoded no código-fonte.
-- **`camera_pipeline_stop()` não aguarda fim da task**: a task de captura se autodeleta; não há join.
+- Sem criptografia ESP-NOW (PMK/LMK)
+- Sem telemetria RX → TX — qualidade e fps fixos
+- Sem `pair_store_clear()` exposto via comando — força-bruta é `pio run -t erase`
+- `camera_pipeline_stop()` não aguarda a task encerrar (task se autodeleta)
 
 ---
 
 ## Plano 2 (próximos passos)
 
-- `pair_store`: armazena o MAC do RX em NVS após pareamento
-- `pairing_ble`: fluxo BLE com PIN para descoberta do receptor
-- `telemetry_rx`: ESP-NOW bidirecional — RX envia métricas de jitter/drop
-- `adaptation`: ajusta qualidade JPEG dinamicamente (L0–L4 + PAUSED)
+- `telemetry_rx`: ESP-NOW bidirecional (jitter/drop do RX)
+- `adaptation`: ajusta `app_state_set_level()` dinamicamente
 - `indicator`: LED RGB para estado visual do link
+- Criptografia ESP-NOW (PMK + LMK por peer)
+- Comando serial para `pair_store_clear()` sem reflash
 
 ---
 
 ## Referências
 
-- Spec técnica completa: [`docs/superpowers/specs/2026-05-25-modulo-tx-design.md`](docs/superpowers/specs/2026-05-25-modulo-tx-design.md)
-- Plano de implementação: [`docs/superpowers/plans/2026-05-25-tx-v0-core-pipeline.md`](docs/superpowers/plans/2026-05-25-tx-v0-core-pipeline.md)
-- [ESP-IDF Programming Guide](https://docs.espressif.com/projects/esp-idf/en/latest/)
+- Spec técnica: [`docs/superpowers/specs/2026-05-25-modulo-tx-design.md`](docs/superpowers/specs/2026-05-25-modulo-tx-design.md)
+- Plano V0: [`docs/superpowers/plans/2026-05-25-tx-v0-core-pipeline.md`](docs/superpowers/plans/2026-05-25-tx-v0-core-pipeline.md)
+- Guia de componentes: [`docs/COMPONENTS.md`](docs/COMPONENTS.md)
+- [ESP-IDF v5 Programming Guide](https://docs.espressif.com/projects/esp-idf/en/latest/esp32s3/)
 - [esp32-camera component](https://github.com/espressif/esp32-camera)
-- [ESP-NOW API](https://docs.espressif.com/projects/esp-idf/en/latest/esp32s3/api-reference/network/esp_now.html)
+- [NimBLE host](https://mynewt.apache.org/latest/network/index.html)
