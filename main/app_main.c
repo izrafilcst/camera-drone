@@ -19,6 +19,11 @@ static const char *TAG = "main";
 #define WIFI_CHANNEL   6
 #define PAIRING_PIN    1234U   // Altere antes de uso em produção
 
+// Bancada: fixa o MAC STA do RX e pula o BLE de pareamento.
+// Pegue o MAC no log de boot do RX: esp_read_mac(mac, ESP_MAC_WIFI_STA).
+// Comente esta linha para voltar ao fluxo de pareamento BLE.
+#define RX_MAC_HARDCODED  { 0x3C, 0xDC, 0x75, 0x62, 0x1F, 0x3C }
+
 static void tx_loop(void *arg)
 {
     (void)arg;
@@ -75,6 +80,15 @@ void app_main(void)
 
     // Carrega MAC do receptor; se não existir, entra no fluxo BLE de pareamento.
     uint8_t peer_mac[6];
+#ifdef RX_MAC_HARDCODED
+    // Modo bancada: MAC do RX fixo, BLE desativado.
+    uint8_t hard[6] = RX_MAC_HARDCODED;
+    memcpy(peer_mac, hard, sizeof(peer_mac));
+    ESP_LOGW(TAG, "RX MAC HARDCODED — BLE desativado (modo bancada): "
+             "%02x:%02x:%02x:%02x:%02x:%02x",
+             peer_mac[0], peer_mac[1], peer_mac[2],
+             peer_mac[3], peer_mac[4], peer_mac[5]);
+#else
     err = pair_store_load(peer_mac);
     if (err != ESP_OK) {
         if (err != ESP_ERR_NVS_NOT_FOUND) {
@@ -99,6 +113,7 @@ void app_main(void)
                  peer_mac[0], peer_mac[1], peer_mac[2],
                  peer_mac[3], peer_mac[4], peer_mac[5]);
     }
+#endif
 
     // Event loop default exigido pelo Wi-Fi (esp_wifi_init em IDF v5).
     ESP_ERROR_CHECK(esp_event_loop_create_default());

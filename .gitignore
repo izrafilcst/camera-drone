@@ -27,3 +27,13 @@ host_tests/build/
 # Agent runtime artifacts
 *.db
 ruvector.db
+
+# Tool artifacts
+.vscode/
+.superpowers/
+graphify-out/
+ruvector.db
+.claude-flow/
+.swarm/
+.claude/
+CLAUDE.md
