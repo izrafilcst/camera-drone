@@ -45,3 +45,14 @@ target_include_directories(test_frag_codec PRIVATE
 )
 target_link_libraries(test_frag_codec PRIVATE unity)
 add_test(NAME frag_codec COMMAND test_frag_codec)
+
+# control_bus
+add_executable(test_control_bus
+    test_control_bus.c
+    ${CMAKE_SOURCE_DIR}/../components/control_bus/src/control_bus.c
+)
+target_include_directories(test_control_bus PRIVATE
+    ${CMAKE_SOURCE_DIR}/../components/control_bus/include
+)
+target_link_libraries(test_control_bus PRIVATE unity)
+add_test(NAME control_bus COMMAND test_control_bus)
