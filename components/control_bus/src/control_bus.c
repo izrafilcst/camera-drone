@@ -6,9 +6,11 @@
 // o publicador escreve no buffer inativo e só então vira o índice (release);
 // o leitor lê o índice (acquire) e copia o buffer apontado. SPSC por construção.
 typedef struct {
-    control_command_t buf[2];
+    // Payload e carimbo de chegada co-localizados no mesmo buffer, para que o
+    // veredito de staleness e o comando retornado venham SEMPRE do mesmo publish
+    // (uma única release/acquire em active_idx sincroniza os dois).
+    struct { control_command_t cmd; uint32_t ts_ms; } buf[2];
     _Atomic uint8_t   active_idx;      // qual buf guarda o último valor válido
-    _Atomic uint32_t  last_update_ms;  // carimbo de chegada
     _Atomic bool      has_value;
 } slot_t;
 
@@ -27,9 +29,9 @@ void control_bus_publish(const control_command_t *cmd, uint32_t now_ms) {
     slot_t *s = &s_slots[cmd->src];
     uint8_t cur = atomic_load_explicit(&s->active_idx, memory_order_relaxed);
     uint8_t nxt = cur ^ 1u;
-    s->buf[nxt] = *cmd;   // escreve o buffer inativo (leitor não o observa)
-    atomic_store_explicit(&s->last_update_ms, now_ms, memory_order_relaxed);
-    atomic_store_explicit(&s->active_idx, nxt, memory_order_release);   // publica
+    s->buf[nxt].cmd   = *cmd;    // escreve o buffer inativo (leitor não o observa)
+    s->buf[nxt].ts_ms = now_ms;  // carimbo junto do payload — publicados juntos
+    atomic_store_explicit(&s->active_idx, nxt, memory_order_release);   // publica cmd+ts
     atomic_store_explicit(&s->has_value, true, memory_order_relaxed);
     atomic_store_explicit(&s_active_src, cmd->src, memory_order_release);
 }
@@ -41,11 +43,12 @@ bool control_bus_read_active(control_command_t *out, uint32_t now_ms, uint32_t t
     slot_t *s = &s_slots[src];
     if (!atomic_load_explicit(&s->has_value, memory_order_relaxed)) return false;
 
-    uint32_t last = atomic_load_explicit(&s->last_update_ms, memory_order_relaxed);
-    if ((now_ms - last) > timeout_ms) return false;   // stale
-
+    // Uma única acquire em active_idx sincroniza o snapshot inteiro (cmd+ts):
+    // staleness e payload retornado vêm do MESMO publish, sem race entre eles.
     uint8_t idx = atomic_load_explicit(&s->active_idx, memory_order_acquire);
-    if (out) *out = s->buf[idx];
+    uint32_t last = s->buf[idx].ts_ms;
+    if ((now_ms - last) > timeout_ms) return false;   // stale
+    if (out) *out = s->buf[idx].cmd;
     return true;
 }
 
