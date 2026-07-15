@@ -29,6 +29,7 @@ static const char *TAG = "camera";
 static _Atomic uintptr_t s_latest_fb = 0;
 static TaskHandle_t s_capture_task = NULL;
 static _Atomic bool s_running = false;
+static _Atomic bool s_present = false;
 
 esp_err_t camera_pipeline_init(void) {
     camera_config_t cfg = {
@@ -55,9 +56,11 @@ esp_err_t camera_pipeline_init(void) {
 
     esp_err_t err = esp_camera_init(&cfg);
     if (err != ESP_OK) {
-        ESP_LOGE(TAG, "esp_camera_init falhou: 0x%x", err);
-        return err;
+        ESP_LOGW(TAG, "esp_camera_init falhou (0x%x) — seguindo SEM olhos", err);
+        atomic_store(&s_present, false);
+        return ESP_ERR_NOT_FOUND;
     }
+    atomic_store(&s_present, true);
     ESP_LOGI(TAG, "OV2640 inicializada (QVGA JPEG, triple buffer)");
     return ESP_OK;
 }
@@ -112,4 +115,8 @@ esp_err_t camera_pipeline_start(void) {
 void camera_pipeline_stop(void) {
     atomic_store(&s_running, false);
     s_capture_task = NULL;   // task se autodeleta
+}
+
+bool camera_pipeline_present(void) {
+    return atomic_load(&s_present);
 }
