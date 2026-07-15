@@ -56,3 +56,15 @@ target_include_directories(test_control_bus PRIVATE
 )
 target_link_libraries(test_control_bus PRIVATE unity)
 add_test(NAME control_bus COMMAND test_control_bus)
+
+# body_log (core puro)
+add_executable(test_body_log
+    test_body_log.c
+    ${CMAKE_SOURCE_DIR}/../components/body/src/body_log_core.c
+)
+target_include_directories(test_body_log PRIVATE
+    ${CMAKE_SOURCE_DIR}/../components/body/include
+    ${CMAKE_SOURCE_DIR}/../components/control_bus/include
+)
+target_link_libraries(test_body_log PRIVATE unity)
+add_test(NAME body_log COMMAND test_body_log)
