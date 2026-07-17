@@ -54,6 +54,24 @@ void test_stale_past_timeout(void) {
     TEST_ASSERT_EQUAL_INT(CTRL_SRC_BENCH, control_bus_active_source());
 }
 
+void test_publish_null_is_ignored(void) {
+    control_bus_publish(NULL, 1000);   // guard: não deve travar nem publicar
+    control_command_t out;
+    TEST_ASSERT_FALSE(control_bus_read_active(&out, 1000, 300));
+    TEST_ASSERT_EQUAL_INT(CTRL_SRC_NONE, control_bus_active_source());
+}
+
+void test_publish_out_of_range_src_is_ignored(void) {
+    // src fora de (NONE, __COUNT) é rejeitado — não vira fonte ativa nem valor legível.
+    control_command_t none_src = mk(CTRL_SRC_NONE, 100, 0);                       // == NONE
+    control_command_t over_src = mk((control_source_id_t)CTRL_SRC__COUNT, 100, 0); // >= __COUNT
+    control_bus_publish(&none_src, 1000);
+    control_bus_publish(&over_src, 1000);
+    control_command_t out;
+    TEST_ASSERT_FALSE(control_bus_read_active(&out, 1000, 300));
+    TEST_ASSERT_EQUAL_INT(CTRL_SRC_NONE, control_bus_active_source());
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_no_publish_reads_stale);
@@ -61,5 +79,7 @@ int main(void) {
     RUN_TEST(test_active_source_reported);
     RUN_TEST(test_fresh_at_timeout_boundary);
     RUN_TEST(test_stale_past_timeout);
+    RUN_TEST(test_publish_null_is_ignored);
+    RUN_TEST(test_publish_out_of_range_src_is_ignored);
     return UNITY_END();
 }
