@@ -129,26 +129,31 @@ O `brain_loop` (período `CONTROL_PERIOD_MS`, ~20 ms):
 - `control_bus_read_active()` fresco → `body->apply(cmd)` (loga `src=… L=… R=…`)
 - stale (> `CONTROL_TIMEOUT_MS`) → `body->safe()` (loga `SAFE`)
 
-### Log esperado num boot bem-sucedido
+### Log esperado num boot bem-sucedido (sem câmera, fonte de bancada)
 
 ```
 I (...) esp_psram: Found 8MB PSRAM device         ← Octal OK
 I (...) esp_psram: Speed: 80MHz
 I (...) spi_flash: flash io: dio                   ← DIO obrigatório
 I (...) cpu_start: cpu freq: 240000000 Hz          ← 240 MHz
-I (...) main: TX V0 boot
-I (...) main: Sem pareamento gravado. Iniciando BLE (PIN: 1234) ...
-I (...) BLE_INIT: Bluetooth MAC: 98:a3:16:f5:2c:96
-I (...) pairing_ble: Anunciando como 'CAM-TX' — PIN: 1234 — TX MAC: 98:a3:16:f5:2c:94
+I (...) main: Modulo Cerebro boot
+I (...) body_log: init — mixagem diferencial (sem atuador fisico)
+I (...) main: corpo: log (schema v1, 2 eixos)
+W (...) camera: esp_camera_init falhou (0x...) — seguindo SEM olhos
+W (...) main: sem olhos — operando so com controle
+I (...) src_bench: start — script 4 fases, tick 50 ms
+I (...) main: RUNNING — cerebro ativo (fonte=bench, corpo=log)
 ```
 
-Após pareamento concluído (no boot seguinte, MAC já em NVS):
+Com a câmera conectada, no lugar dos dois `W` sobem os olhos (`main: olhos ON — video path ativo`) e o caminho de vídeo (pareamento/MAC hardcoded → `link_transport` → `tx_loop`).
+
+Setpoints da bancada chegando ao corpo, e o failsafe na fase silenciosa do script:
 
 ```
-I (...) pair_store: MAC: aa:bb:cc:dd:ee:ff
-I (...) camera: OV2640 inicializada (QVGA JPEG, triple buffer)
-I (...) main: RUNNING — RX aa:bb:cc:dd:ee:ff canal 6
-I (...) main: fps=23.8 captures=14400 drop=58 tx_ok=14342 tx_fail=0 frags=602364
+I (...) body_log: src=1 L=1000 R=1000        ← frente cheia (src=1 = BENCH)
+I (...) body_log: src=1 L=700 R=-700         ← giro
+I (...) body_log: src=1 L=-1000 R=0          ← ré+giro (satura)
+W (...) body_log: SAFE (L=0 R=0)             ← fase silenciosa > 300 ms → failsafe
 ```
 
 ---
