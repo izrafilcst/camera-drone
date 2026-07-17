@@ -1,9 +1,13 @@
-# camera-drone — Módulo TX
+# camera-drone — Módulo Cérebro (cérebro + olhos + corpo)
 
-Firmware ESP-IDF para o módulo **transmissor** de um robô com câmera.
-Captura vídeo JPEG via OV2640 e envia os frames fragmentados por **ESP-NOW** a 24 fps para um módulo receptor com display TFT 320×240. O pareamento inicial é feito via **BLE com PIN** e o MAC do receptor fica persistido em NVS.
+Firmware ESP-IDF para um **módulo cérebro reutilizável**: recebe **comandos de controle** (setpoints com identidade de fonte), aciona um **corpo** plugável (atuadores) e — quando há câmera — transmite **vídeo** JPEG por **ESP-NOW**.
+
+O núcleo é agnóstico ao **mecanismo** (qual rádio, qual atuador) mas ciente da **identidade** (qual fonte publicou, qual corpo está plugado). O `control_bus` guarda o **setpoint mais recente por fonte** (last-value-wins); o `brain_loop` aplica no corpo ou entra em **failsafe** por staleness. Câmera é opcional — o firmware sobe e opera controle sem sensor.
+
+Nesta fatia há uma única fonte de bancada (`control_source_bench`) e um corpo de log (`body_log`); ESP-NOW de controle (RX→TX), co-processador RC (CRSF/ELRS) e vídeo de longo alcance são fatias seguintes.
 
 > Guia detalhado de cada componente: [`docs/COMPONENTS.md`](docs/COMPONENTS.md)
+> Spec: [`docs/superpowers/specs/2026-07-14-modulo-cerebro-design.md`](docs/superpowers/specs/2026-07-14-modulo-cerebro-design.md)
 
 ---
 
@@ -38,22 +42,27 @@ sudo usermod -aG dialout $USER     # logout/login para aplicar
 
 ```
 camera-drone/
-├── main/app_main.c              # Boot, fluxo de pareamento, tasks TX e métricas
+├── main/
+│   ├── app_main.c              # Boot: corpo → câmera opcional → bench → brain_loop
+│   └── brain_config.h          # Config compile-time (período, timeout de failsafe)
 ├── components/
-│   ├── app_state/               # Estado global atômico
-│   ├── metrics/                 # Contadores fps/drops/tx_ok
-│   ├── frag_codec/              # Fragmenta JPEG em pacotes ESP-NOW ≤250 B
-│   ├── camera_pipeline/         # OV2640 triple buffer + GRAB_LATEST
-│   ├── link_transport/          # Wi-Fi STA + ESP-NOW
-│   ├── pair_store/              # Persiste MAC do RX em NVS
-│   └── pairing_ble/             # NimBLE GATT server com PIN
-├── host_tests/                  # Testes Unity sem placa (cmake/ctest)
+│   ├── control_bus/            # Setpoint last-value por fonte (núcleo puro)
+│   ├── body/                   # Interface de corpo + body_log (mixagem + safe)
+│   ├── control_source_bench/   # Fonte de bancada roteirizada (timer)
+│   ├── app_state/              # Estado global atômico
+│   ├── metrics/                # Contadores fps/drops/tx_ok
+│   ├── frag_codec/             # Fragmenta JPEG em pacotes ESP-NOW ≤250 B
+│   ├── camera_pipeline/        # OV2640 opcional (triple buffer + GRAB_LATEST)
+│   ├── link_transport/         # Wi-Fi STA + ESP-NOW (path de vídeo)
+│   ├── pair_store/             # Persiste MAC do RX em NVS
+│   └── pairing_ble/            # NimBLE GATT server com PIN (ocioso nesta fatia)
+├── host_tests/                 # Testes Unity sem placa (cmake/ctest)
 ├── docs/
-│   ├── COMPONENTS.md            # Guia de cada componente e sua API
-│   └── superpowers/{specs,plans}/   # Spec técnica + plano V0
-├── platformio.ini               # N16R8: DIO flash + OPI PSRAM + /dev/ttyACM0
-├── sdkconfig.defaults           # Flash 16 MB, PSRAM 80 MHz, CPU 240 MHz, NimBLE
-└── partitions.csv               # 3 MB factory + 2× 3 MB OTA + NVS
+│   ├── COMPONENTS.md           # Guia de cada componente e sua API
+│   └── superpowers/{specs,plans}/   # Specs técnicas + planos
+├── platformio.ini              # N16R8: DIO flash + OPI PSRAM + /dev/ttyACM0
+├── sdkconfig.defaults          # Flash 16 MB, PSRAM 80 MHz, CPU 240 MHz, NimBLE
+└── partitions.csv              # 3 MB factory + 2× 3 MB OTA + NVS
 ```
 
 ---
@@ -101,36 +110,24 @@ Flash: 29.5% (929,499 / 3,145,728 B)
 ## Fluxo de boot
 
 ```
-TX V0 boot
+Modulo Cerebro boot
   │
-  ├── app_state_init + metrics_init + nvs_flash_init
+  ├── app_state_init + metrics_init + control_bus_init + nvs_flash_init
   │
-  ├── pair_store_load() ──► MAC do RX em NVS?
-  │       │
-  │   ┌───┴───┐
-  │   ▼       ▼
-  │  SIM     NÃO
-  │   │       │
-  │   │       ├── LINK_PAIRING
-  │   │       ├── pairing_ble_start(PIN)  → anuncia "CAM-TX"
-  │   │       │
-  │   │       │   RX conecta via BLE, escreve PIN (uint32 LE),
-  │   │       │   depois escreve seu MAC (6 B), lê TX MAC
-  │   │       │
-  │   │       ├── pairing_ble_wait()      → MAC recebido
-  │   │       ├── pair_store_save(mac)
-  │   │       └── pairing_ble_stop()      → libera ~190 KB para Wi-Fi
-  │   │
-  │   └───┬───┘
-  │       ▼
-  ├── esp_event_loop_create_default
-  ├── link_transport_init(peer_mac, channel)   ← Wi-Fi STA sem associar + ESP-NOW
-  ├── camera_pipeline_init + start             ← OV2640 + capture_task no Core 0
+  ├── body = body_active();  body->init()          ← body_log (mixagem + safe)
   │
+  ├── camera_pipeline_init()  (NÃO-fatal)
+  │       ├── presente  → video_bringup() (pareamento/hardcoded → link → tx_loop)
+  │       └── ausente   → LOGW "sem olhos", segue só com controle
+  │
+  ├── control_source_bench_start()                 ← timer publica setpoints
   ├── LINK_RUNNING
-  ├── xTaskCreatePinnedToCore(tx_loop, Core 1)
-  └── xTaskCreatePinnedToCore(metrics_loop, Core 1)
+  └── xTaskCreatePinnedToCore(brain_loop, Core 1)  ← lê bus, aplica/failsafe @ 50 Hz
 ```
+
+O `brain_loop` (período `CONTROL_PERIOD_MS`, ~20 ms):
+- `control_bus_read_active()` fresco → `body->apply(cmd)` (loga `src=… L=… R=…`)
+- stale (> `CONTROL_TIMEOUT_MS`) → `body->safe()` (loga `SAFE`)
 
 ### Log esperado num boot bem-sucedido
 
@@ -180,7 +177,7 @@ cmake -B build && cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
-Cobre `app_state`, `metrics`, `frag_codec` (componentes sem dependência de hardware).
+Cobre `app_state`, `metrics`, `frag_codec`, `control_bus` (last-value + staleness) e `body_log` (mixagem diferencial + estado seguro) — todos sem dependência de hardware, com tempo injetado.
 
 ---
 

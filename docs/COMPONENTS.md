@@ -1,8 +1,80 @@
-# Guia de Componentes — Módulo TX
+# Guia de Componentes — Módulo Cérebro
 
 Cada componente vive em `components/<nome>/` com `include/` e `src/`. Todos são consumidos pelo `main/app_main.c`.
 
-A ordem abaixo segue a sequência de chamada no boot.
+O caminho de **controle** (`control_bus` → `brain_loop` → `body`) é o núcleo desta fatia; o caminho de **vídeo** (`camera_pipeline` → `link_transport`) só sobe se houver câmera. A ordem abaixo segue a sequência de chamada no boot.
+
+---
+
+## `control_bus` — setpoint last-value por fonte
+
+**Header:** `control_bus.h`
+**Deps:** nenhum (puro C, atômicos; tempo injetado)
+
+### O que faz
+Um **slot por fonte** guardando `{cmd, last_update_ms}`. `publish` sobrescreve o slot (last-value-wins: o valor velho **morre**, sem histórico, sem `seq`, sem fila). `read_active` devolve o setpoint da fonte ativa se **fresco**, senão `false` (→ failsafe no chamador). Concorrência SPSC (um publicador por fonte, um leitor) via double-buffer + índice atômico — sem lock.
+
+```c
+typedef enum {
+    CTRL_SRC_NONE = 0, CTRL_SRC_BENCH, CTRL_SRC_ESPNOW_RX,
+    CTRL_SRC_CRSF_UART, CTRL_SRC_AUTONOMY, CTRL_SRC__COUNT,
+} control_source_id_t;
+
+typedef struct {
+    control_source_id_t src;   // identidade de primeira classe
+    uint8_t   src_instance;
+    int16_t   axis[4];         // [0]=throttle [1]=steer [2]=aux1 [3]=aux2, -1000..+1000
+    uint16_t  buttons;
+} control_command_t;
+```
+
+### API
+```c
+void                control_bus_init(void);
+void                control_bus_publish(const control_command_t *cmd, uint32_t now_ms);
+bool                control_bus_read_active(control_command_t *out, uint32_t now_ms, uint32_t timeout_ms);
+control_source_id_t control_bus_active_source(void);
+```
+
+---
+
+## `body` — corpo plugável (interface + `body_log`)
+
+**Header:** `body.h` (iface, target) · `body_log_core.h` (lógica pura, host-testável)
+**Deps:** `control_bus`
+
+### O que faz
+O corpo **se descreve** (`body_descriptor_t` versionado/serializável), **traduz** setpoint em atuação (`apply`) e **define o próprio estado seguro** (`safe`). `body_log` calcula mixagem diferencial `L = sat(throttle + steer)`, `R = sat(throttle − steer)` (saturado em ±1000) e emite por log UART; `safe()` → `L=R=0`. O *core* puro (`body_log_core.c`) é testado em host; o shim (`body_log.c`) faz o log via `esp_log`.
+
+```c
+#define BODY_DESC_SCHEMA_VERSION 1
+typedef enum { BODY_NONE = 0, BODY_LOG, BODY_DIFF2, BODY_SERVO_PANTILT } body_id_t;
+
+typedef struct {
+    esp_err_t (*init)(void);
+    void      (*apply)(const control_command_t *cmd);
+    void      (*safe)(void);
+    const body_descriptor_t* (*describe)(void);
+} body_iface_t;
+
+const body_iface_t* body_active(void);   // seleção compile-time nesta fatia
+```
+
+---
+
+## `control_source_bench` — fonte de bancada roteirizada
+
+**Header:** `control_source_bench.h`
+**Deps:** `control_bus`, `esp_timer`
+
+### O que faz
+Um timer periódico (20 Hz) publica setpoints de um **script** cíclico (frente cheia → giro → ré+giro → **silêncio**). A fase silenciosa cessa as publicações e dispara o **failsafe** por staleness, tornando `safe()` observável no log sem intervenção manual.
+
+### API
+```c
+esp_err_t control_source_bench_start(void);
+void      control_source_bench_stop(void);
+```
 
 ---
 
@@ -169,7 +241,8 @@ Sem mutex, sem fila — slot único `_Atomic uintptr_t` é toda a sincronizaçã
 
 ### API
 ```c
-esp_err_t     camera_pipeline_init(void);          // esp_camera_init com cfg fixa
+esp_err_t     camera_pipeline_init(void);          // NÃO-fatal: ESP_ERR_NOT_FOUND sem sensor
+bool          camera_pipeline_present(void);       // true só após init OK com sensor
 esp_err_t     camera_pipeline_start(void);         // cria capture_task no Core 0
 void          camera_pipeline_stop(void);          // sinaliza task para sair
 camera_fb_t * camera_pipeline_take_latest(void);   // NULL se nada novo
@@ -370,5 +443,7 @@ ctest --test-dir build --output-on-failure
 | `test_app_state` | `app_state` | 4 |
 | `test_metrics` | `metrics` | 7 |
 | `test_frag_codec` | `frag_codec` | 8 |
+| `test_control_bus` | `control_bus` | 5 |
+| `test_body_log` | `body_log` (core) | 5 |
 
 Componentes com dependência de hardware (`camera_pipeline`, `link_transport`, `pair_store`, `pairing_ble`) só rodam na placa.
