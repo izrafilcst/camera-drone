@@ -73,13 +73,19 @@ camera-drone/
 
 | Item | Onde | Default |
 |---|---|---|
-| PIN de pareamento | `main/app_main.c` — `PAIRING_PIN` | `1234` |
-| Canal Wi-Fi (ESP-NOW) | `main/app_main.c` — `WIFI_CHANNEL` | `6` |
-| Timeout BLE | `main/app_main.c` — `pairing_ble_wait` | `120000` ms (2 min) |
+| Período do `brain_loop` | `main/brain_config.h` — `CONTROL_PERIOD_MS` | `20` ms (~50 Hz) |
+| Timeout de failsafe (staleness) | `main/brain_config.h` — `CONTROL_TIMEOUT_MS` | `300` ms |
+| MAC do RX hardcoded (vídeo/bancada) | `main/app_main.c` — `RX_MAC_HARDCODED` | definido → pula BLE |
+| PIN de pareamento (vídeo) | `main/app_main.c` — `PAIRING_PIN` | `1234` |
+| Canal Wi-Fi / ESP-NOW (vídeo) | `main/app_main.c` — `WIFI_CHANNEL` | `6` |
+| Timeout BLE (vídeo) | `main/app_main.c` — `pairing_ble_wait` | `120000` ms (2 min) |
 | Pinout câmera | `components/camera_pipeline/src/camera_pipeline.c` | Freenove S3-CAM |
 | Porta serial | `platformio.ini` — `upload_port` / `monitor_port` | `/dev/ttyACM0` |
 
-> ⚠️ TX e RX **devem usar o mesmo canal Wi-Fi** para se enxergarem via ESP-NOW.
+> Os dois primeiros itens governam o **cérebro** (controle). Os demais só afetam o
+> **path de vídeo** (olhos) — ignorados quando não há câmera.
+>
+> ⚠️ Para o vídeo, TX e RX **devem usar o mesmo canal Wi-Fi** para se enxergarem via ESP-NOW.
 
 ---
 
@@ -199,8 +205,14 @@ Detalhes completos em [`docs/COMPONENTS.md`](docs/COMPONENTS.md#frag_codec--frag
 
 ---
 
-## Limitações V0
+## Limitações (fatia atual)
 
+Controle (cérebro):
+- **Fonte única** de bancada (`control_source_bench`) — sem arbitragem/prioridade/failover entre fontes
+- `body_log` apenas **loga** L/R (sem atuador físico); sem `body_probe`/detecção de HW
+- Failsafe é por **staleness** com timeout de bancada (`CONTROL_TIMEOUT_MS`); sem LQ/failsafe nativo de rádio
+
+Vídeo (olhos), quando presente:
 - Sem criptografia ESP-NOW (PMK/LMK)
 - Sem telemetria RX → TX — qualidade e fps fixos
 - Sem `pair_store_clear()` exposto via comando — força-bruta é `pio run -t erase`
@@ -208,21 +220,29 @@ Detalhes completos em [`docs/COMPONENTS.md`](docs/COMPONENTS.md#frag_codec--frag
 
 ---
 
-## Plano 2 (próximos passos)
+## Fatias seguintes (previstas na arquitetura)
 
-- `telemetry_rx`: ESP-NOW bidirecional (jitter/drop do RX)
-- `adaptation`: ajusta `app_state_set_level()` dinamicamente
-- `indicator`: LED RGB para estado visual do link
-- Criptografia ESP-NOW (PMK + LMK por peer)
-- Comando serial para `pair_store_clear()` sem reflash
+Do design §12 — cada uma habilita a próxima:
+
+1. `control_source_espnow` — caminho reverso RX→TX: **segunda fonte real** de controle
+2. Arbitragem / prioridade / failover entre fontes (com o que testar, dado o item 1)
+3. `control_source_uart` (CRSF) + receptor ExpressLRS — longo alcance, failsafe/LQ nativos
+4. `body_diff2` e demais corpos reais + `body_probe` (detecção por assinatura de HW)
+5. Fonte de autonomia (`CTRL_SRC_AUTONOMY`) com override humano de maior prioridade
+6. Log de replay/event-stream (caixa-preta + dataset), separado do caminho de controle
+7. Backend de vídeo de longo alcance + auto-config da UI do RX via `body_descriptor` serializado
+
+> Detalhes e justificativas: design §12 e §9 (realidade de longo alcance).
 
 ---
 
 ## Referências
 
-- Spec técnica: [`docs/superpowers/specs/2026-05-25-modulo-tx-design.md`](docs/superpowers/specs/2026-05-25-modulo-tx-design.md)
-- Plano V0: [`docs/superpowers/plans/2026-05-25-tx-v0-core-pipeline.md`](docs/superpowers/plans/2026-05-25-tx-v0-core-pipeline.md)
+- Spec do cérebro: [`docs/superpowers/specs/2026-07-14-modulo-cerebro-design.md`](docs/superpowers/specs/2026-07-14-modulo-cerebro-design.md)
+- Plano do cérebro: [`docs/superpowers/plans/2026-07-14-modulo-cerebro.md`](docs/superpowers/plans/2026-07-14-modulo-cerebro.md)
+- ADR-001 (config compile-time em vez de Kconfig): [`docs/adr/ADR-001-config-compile-time-define-em-vez-de-kconfig.md`](docs/adr/ADR-001-config-compile-time-define-em-vez-de-kconfig.md)
 - Guia de componentes: [`docs/COMPONENTS.md`](docs/COMPONENTS.md)
+- Fatia TX anterior (vídeo): [`specs/2026-05-25-modulo-tx-design.md`](docs/superpowers/specs/2026-05-25-modulo-tx-design.md) · [`plans/2026-05-25-tx-v0-core-pipeline.md`](docs/superpowers/plans/2026-05-25-tx-v0-core-pipeline.md)
 - [ESP-IDF v5 Programming Guide](https://docs.espressif.com/projects/esp-idf/en/latest/esp32s3/)
 - [esp32-camera component](https://github.com/espressif/esp32-camera)
 - [NimBLE host](https://mynewt.apache.org/latest/network/index.html)
