@@ -92,9 +92,11 @@ pio run -t erase
 
 ### Tamanho esperado
 ```
-RAM:   14.9% (48,936 / 327,680 B)
-Flash: 29.5% (929,499 / 3,145,728 B)
+RAM:   14.4% (47,196 / 327,680 B)
+Flash: 23.7% (746,683 / 3,145,728 B)
 ```
+Medido em 2026-08-22 com `pio run` (espressif32 6.x). O número varia com a versão do
+ESP-IDF — trate como ordem de grandeza, não como valor a bater exatamente.
 
 ---
 
@@ -149,10 +151,29 @@ Após pareamento concluído (no boot seguinte, MAC já em NVS):
 
 ```
 I (...) pair_store: MAC: aa:bb:cc:dd:ee:ff
+I (...) link: link pronto canal=6 peer=aa:bb:cc:dd:ee:ff espnow_v2 rate=24M OFDM
 I (...) camera: OV2640 inicializada (QVGA JPEG, triple buffer)
 I (...) main: RUNNING — RX aa:bb:cc:dd:ee:ff canal 6
-I (...) main: fps=23.8 captures=14400 drop=58 tx_ok=14342 tx_fail=0 frags=602364
+I (...) main: fps_enq=23.8 fps_air=23.6 captures=240 drop=1 tx_ok=239 tx_fail=0 \
+               frags=10038 acked=9985 lost=53 loss=0.5%
 ```
+
+**Como ler as métricas** (janela de 10 s, zerada a cada ciclo):
+
+| Campo | Significado |
+|---|---|
+| `fps_enq` | Frames que o TX **produziu e enfileirou**. Mede câmera + CPU. |
+| `fps_air` | Estimativa de **entrega**, escalada pela fração de fragmentos com ACK do peer. |
+| `acked` / `lost` | Fragmentos confirmados / não confirmados pelo MAC, via send callback. |
+| `loss` | `lost / (acked + lost)`. Acima de ~2 % o enlace está no limite — baixe a taxa PHY ou aproxime. |
+
+> `fps_enq` alto com `fps_air` baixo = o gargalo é o **rádio**, não a câmera.
+> Se `fps_air=0.0` com `frags` subindo, nenhum callback voltou — o peer não está
+> respondendo (MAC errado, canal errado, ou fora de alcance).
+>
+> Até 2026-08-22 existia só um contador, `fps`, e ele contava **enfileiramento**.
+> Não era possível distinguir "o TX produziu 24 fps" de "o RX recebeu 24 fps".
+> Ver [`../docs/DIAG-video-24fps-espnow.md`](../docs/DIAG-video-24fps-espnow.md) §2.
 
 ---
 
@@ -188,10 +209,18 @@ Cobre `app_state`, `metrics`, `frag_codec` (componentes sem dependência de hard
 
 Cada pacote ESP-NOW (≤ 250 B):
 ```
-[type=0x10][seq][frame_id:2][frag_idx][frag_total][jpeg_size:2][payload_len]
+[type=0x10][seq][frame_id:2][frag_idx][frag_total][jpeg_size:2][payload_len:2]
 [tx_emission_ms:4]   ← apenas no frag 0
 [jpeg_data: ≤236 B no frag 0, ≤240 B nos demais]
 ```
+
+Header de vídeo = **8 bytes** (`payload_len` é **uint16 LE**), então `jpeg_data` começa
+no offset **14** no frag 0 e **10** nos demais. Confere: `2+8+4+236 = 250` e
+`2+8+240 = 250`.
+
+> ⚠ O `RX_HANDOFF_PROMPT.md` descrevia `payload_len` como 1 byte, e o RX foi
+> implementado assim — corrompendo 100 % dos bytes de todo frame. Corrigido em
+> 2026-08-22. Ver [`../docs/DIAG-video-24fps-espnow.md`](../docs/DIAG-video-24fps-espnow.md) §1.
 
 Detalhes completos em [`docs/COMPONENTS.md`](docs/COMPONENTS.md#frag_codec--fragmentação-de-jpeg-em-pacotes-esp-now).
 

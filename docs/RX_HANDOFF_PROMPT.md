@@ -98,13 +98,29 @@ Offset  Tamanho  Campo          Descrição
 4       1        frag_idx       Índice deste fragmento dentro do frame (0..frag_total-1)
 5       1        frag_total     Total de fragmentos deste frame
 6       2        jpeg_size      Tamanho TOTAL do JPEG do frame (uint16)
-8       1        payload_len    Bytes de JPEG NESTE fragmento
+8       2        payload_len    Bytes de JPEG NESTE fragmento (uint16 LE)
 --- SE frag_idx == 0: ---
-9       4        tx_emission_ms Timestamp de emissão em ms (uint32) — para medir latência
-13      N        jpeg_data      payload_len bytes de JPEG (N ≤ 236 no frag 0)
+10      4        tx_emission_ms Timestamp de emissão em ms (uint32) — para medir latência
+14      N        jpeg_data      payload_len bytes de JPEG (N ≤ 236 no frag 0)
 --- SE frag_idx > 0: ---
-9       N        jpeg_data      payload_len bytes de JPEG (N ≤ 240 nos demais frags)
+10      N        jpeg_data      payload_len bytes de JPEG (N ≤ 240 nos demais frags)
 ```
+
+> ⚠ **Correção 2026-08-22 — esta tabela estava errada.** `payload_len` era descrito
+> como **1 byte**, colocando `jpeg_data` em 9/13. O TX sempre escreveu **2 bytes**
+> (`frag_codec.c` usa `write_u16_le`, e `frag_codec.h` declara
+> `VIDEO_FRAG_HDR_BYTES == 8`), então os dados começam em **10/14**.
+>
+> A tabela também contradizia o próprio resumo abaixo, que já dizia 8 bytes — e só
+> 8 fecha com os limites 236/240 (`2+8+4+236 = 250` e `2+8+240 = 250`; com 7 daria 249).
+>
+> O RX implementou a tabela e o resultado foi **100 % dos bytes de todo frame
+> corrompidos** (um `0x00` injetado a cada fragmento, o último byte perdido) mais
+> `tx_emission_ms` lido 256× maior. Nenhum teste pegou: cada lado testava contra a
+> própria definição. Detalhes: `docs/DIAG-video-24fps-espnow.md` §1.
+>
+> **A verdade de campo é o código do TX**, não este documento. Ao mudar o protocolo,
+> mude `frag_codec.c` primeiro e derive este texto dele.
 
 **Resumo dos limites:**
 - Header ESP-NOW: 2 bytes (type + seq)
@@ -135,8 +151,8 @@ typedef struct {
 //    - descartar o frame antigo incompleto (frame novo começou)
 //    - resetar o buffer para o novo frame_id
 // 3. Calcular offset de escrita no buf:
-//    - frag 0: offset = 0,         dados começam em payload[13], copia payload_len
-//    - frag N: offset = 236 + (N-1)*240,  dados começam em payload[9]
+//    - frag 0: offset = 0,         dados começam em payload[14], copia payload_len
+//    - frag N: offset = 236 + (N-1)*240,  dados começam em payload[10]
 //    (o frag 0 carrega 236 bytes; cada frag seguinte carrega até 240)
 // 4. memcpy(buf + offset, dados, payload_len); marcar got[frag_idx]=true; frags_received++
 // 5. Quando frags_received == frag_total:
